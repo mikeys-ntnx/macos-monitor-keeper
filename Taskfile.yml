@@ -1,0 +1,60 @@
+version: '3'
+
+vars:
+  APP: MonitorKeeper
+  BUNDLE: build/{{.APP}}.app
+  # Override with: task install DEST=/Applications
+  DEST: '{{.DEST | default (print .HOME "/Applications")}}'
+
+tasks:
+  default:
+    desc: List available tasks
+    silent: true
+    cmd: task --list
+
+  build:
+    desc: Build the app bundle into build/
+    sources:
+      - Package.swift
+      - Info.plist
+      - Sources/**/*.swift
+    generates:
+      - '{{.BUNDLE}}/Contents/MacOS/{{.APP}}'
+      - '{{.BUNDLE}}/Contents/Info.plist'
+    cmds:
+      - swift build -c release
+      - rm -rf "{{.BUNDLE}}"
+      - mkdir -p "{{.BUNDLE}}/Contents/MacOS"
+      - cp Info.plist "{{.BUNDLE}}/Contents/Info.plist"
+      - cp ".build/release/{{.APP}}" "{{.BUNDLE}}/Contents/MacOS/{{.APP}}"
+      - codesign --force --sign - "{{.BUNDLE}}"
+
+  test:
+    desc: Run the unit tests
+    cmd: swift test
+
+  install:
+    desc: Build, install to ~/Applications and open
+    deps: [build]
+    cmds:
+      - task: quit
+      - mkdir -p "{{.DEST}}"
+      - rm -rf "{{.DEST}}/{{.APP}}.app"
+      - cp -R "{{.BUNDLE}}" "{{.DEST}}/"
+      - open "{{.DEST}}/{{.APP}}.app"
+
+  uninstall:
+    desc: Quit and remove the app, keeping saved arrangements (turn off Launch at Login first)
+    cmds:
+      - task: quit
+      - rm -rf "{{.DEST}}/{{.APP}}.app"
+
+  quit:
+    desc: Quit the running app
+    cmds:
+      - cmd: pkill -x {{.APP}} && sleep 1
+        ignore_error: true
+
+  clean:
+    desc: Remove build output
+    cmd: rm -rf .build build .task
