@@ -19,6 +19,7 @@ enum Status {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = LayoutStore()
+    private let names = MonitorNames()
     private var statusItem: NSStatusItem!
     private var pendingRestores: [DispatchWorkItem] = []
     private var lastEvent: String?
@@ -130,12 +131,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let lastEvent { addLabel(lastEvent, to: menu) }
         menu.addItem(.separator())
 
+        let renameMenu = NSMenu()
+        renameMenu.autoenablesItems = false
         for (index, display) in displays.enumerated() {
             let position = displays.count == 2 ? ["Left", "Right"][index] : "\(index + 1)"
-            let name = display.serial == Display.builtInSerial
-                ? "Built-in" : display.serial ?? "no serial"
-            addLabel("\(position): \(name)\(display.isMain ? " (main)" : "")", to: menu)
+            let title = "\(position): \(names.label(for: display.serial))"
+            addLabel(title + (display.isMain ? " (main)" : ""), to: menu)
+            add("\(title)…", #selector(renameMonitor), to: renameMenu, enabled: display.serial != nil)
+                .representedObject = display.serial
         }
+        let rename = NSMenuItem(title: "Rename Monitor", action: nil, keyEquivalent: "")
+        rename.submenu = renameMenu
+        rename.isEnabled = displays.contains { $0.serial != nil }
+        menu.addItem(rename)
         menu.addItem(.separator())
 
         add("Save Current Arrangement", #selector(saveArrangement), to: menu, enabled: canSave)
@@ -214,6 +222,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 (displays[1].id, displays[0].origin),
             ])
             record("Swapped")
+        }
+    }
+
+    @objc private func renameMonitor(_ sender: NSMenuItem) {
+        guard let serial = sender.representedObject as? String else { return }
+        let defaultLabel = MonitorNames.defaultLabel(for: serial)
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 230, height: 24))
+        field.stringValue = names[serial] ?? ""
+        field.placeholderString = defaultLabel
+
+        let alert = NSAlert()
+        alert.messageText = "Rename \(names.label(for: serial))"
+        alert.informativeText = "Leave blank to use \(defaultLabel)."
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rename")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            names.rename(serial, to: field.stringValue)
         }
     }
 
