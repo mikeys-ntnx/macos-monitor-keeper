@@ -5,6 +5,8 @@ vars:
   BUNDLE: build/{{.APP}}.app
   # Override with: task install DEST=/Applications
   DEST: '{{.DEST | default (print .HOME "/Applications")}}'
+  # Certificate name or SHA-1, from the environment or command line. Use - for ad-hoc.
+  CODE_SIGN_IDENTITY: '{{.CODE_SIGN_IDENTITY | default "Apple Development"}}'
 
 tasks:
   default:
@@ -13,7 +15,13 @@ tasks:
     cmd: task --list
 
   build:
-    desc: Build the app bundle into build/
+    desc: Build and sign the app bundle into build/
+    cmds:
+      - task: bundle
+      - task: sign
+
+  bundle:
+    internal: true
     sources:
       - Package.swift
       - Info.plist
@@ -27,7 +35,15 @@ tasks:
       - mkdir -p "{{.BUNDLE}}/Contents/MacOS"
       - cp Info.plist "{{.BUNDLE}}/Contents/Info.plist"
       - cp ".build/release/{{.APP}}" "{{.BUNDLE}}/Contents/MacOS/{{.APP}}"
-      - codesign --force --sign - "{{.BUNDLE}}"
+
+  # Separate from bundle so a changed identity re-signs an up-to-date build.
+  sign:
+    internal: true
+    silent: true
+    cmds:
+      - codesign --force --sign "{{.CODE_SIGN_IDENTITY}}" "{{.BUNDLE}}"
+      - codesign --verify --strict "{{.BUNDLE}}"
+      - codesign --display --verbose=2 "{{.BUNDLE}}" 2>&1 | grep -E '^(Authority|TeamIdentifier|Signature)='
 
   test:
     desc: Run the unit tests
