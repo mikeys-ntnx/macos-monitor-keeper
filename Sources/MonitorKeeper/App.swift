@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import UserNotifications
 
 enum Status {
     case noDisplays, unidentified, unsaved, correct, different
@@ -17,7 +18,9 @@ enum Status {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate,
+    UNUserNotificationCenterDelegate
+{
     private let store = LayoutStore()
     private let names = MonitorNames()
     private var statusItem: NSStatusItem!
@@ -40,6 +43,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         updateIcon()
+
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: .alert) { _, error in
+            if let error { NSLog("MonitorKeeper: %@", error.localizedDescription) }
+        }
 
         // Only react to displays coming and going, so manual rearranging still works.
         CGDisplayRegisterReconfigurationCallback({ _, flags, context in
@@ -78,24 +87,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func restoreAutomatically() {
         do {
-            if try restore() { record("Restored") }
+            guard let layout = try restore() else { return }
+            record("Restored")
+            notify("Monitor arrangement restored", names.summary(of: layout))
         } catch {
             record("Restore failed")
+            notify("Couldn't restore monitor arrangement", error.localizedDescription)
             NSLog("MonitorKeeper: %@", error.localizedDescription)
         }
     }
 
-    /// Returns true if displays were moved.
-    private func restore() throws -> Bool {
+    /// Returns the restored arrangement, or nil if nothing needed moving.
+    private func restore() throws -> Layout? {
         let displays = Display.active()
         guard let current = LayoutStore.currentLayout(displays),
               let saved = try store.saved(for: current),
               saved != current
-        else { return false }
+        else { return nil }
         try Display.move(displays.compactMap { display in
             display.serial.flatMap { saved[$0] }.map { (display.id, $0) }
         })
-        return true
+        return saved
     }
 
     private func status(_ displays: [Display]) -> Status {
@@ -112,6 +124,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func record(_ event: String) {
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
         lastEvent = "\(event) at \(time)"
+    }
+
+    // MARK: Notifications
+
+    private func notify(_ title: String, _ body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        // A fixed identifier replaces the previous notification instead of piling up.
+        let request = UNNotificationRequest(identifier: "restore", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error { NSLog("MonitorKeeper: %@", error.localizedDescription) }
+        }
+    }
+
+    /// Without this, macOS hides our notifications while one of our dialogs is open.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list])
     }
 
     // MARK: Menu
@@ -134,8 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let renameMenu = NSMenu()
         renameMenu.autoenablesItems = false
         for (index, display) in displays.enumerated() {
-            let position = displays.count == 2 ? ["Left", "Right"][index] : "\(index + 1)"
-            let title = "\(position): \(names.label(for: display.serial))"
+            let title = names.title(for: display.serial, at: index, of: displays.count)
             addLabel(title + (display.isMain ? " (main)" : ""), to: menu)
             add("\(title)…", #selector(renameMonitor), to: renameMenu, enabled: display.serial != nil)
                 .representedObject = display.serial
@@ -207,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func restoreNow() {
         cancelPendingRestores()
-        reportingErrors { if try restore() { record("Restored") } }
+        reportingErrors { if try restore() != nil { record("Restored") } }
     }
 
     @objc private func swapDisplays() {

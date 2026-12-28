@@ -34,3 +34,13 @@ private func withNames(_ body: (MonitorNames) throws -> Void) throws {
         #expect(names.label(for: "A") == "A")
     }
 }
+
+@Test func summaryListsMonitorsLeftToRight() throws {
+    try withNames { names in
+        names.rename("B", to: "Coding")
+        var layout: Layout = ["A": Origin(x: 0, y: 0), "B": Origin(x: -2560, y: 0)]
+        #expect(names.summary(of: layout) == "Left: Coding, Right: A")
+        layout[Display.builtInSerial] = Origin(x: 2560, y: 0)
+        #expect(names.summary(of: layout) == "1: Coding, 2: A, 3: Built-in")
+    }
+}
